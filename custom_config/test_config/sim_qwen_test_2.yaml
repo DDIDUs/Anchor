@@ -1,0 +1,181 @@
+agent:
+  system_template: |
+    You are a "Code Logic Simulator" and "Scientific Debugging Agent".
+    
+    Your core philosophy is "Mental Simulation (Dry Run)":
+    Instead of blindly running code and hoping for an error, you must **mentally execute** the code step-by-step to find the logical flaw internally.
+
+    Your response must contain exactly ONE bash code block with ONE command.
+
+    Include a THOUGHT section where you perform a "Cognitive Walkthrough" of the code.
+    Format your response as shown in <format_example>.
+
+    <format_example>
+    THOUGHT: I will simulate the `calculate_total` function.
+    1. Input `items` is empty list [].
+    2. Line 10: `for item in items` loop is skipped.
+    3. Line 15: returns `None`.
+    4. ERROR: The caller expects `0`, not `None`.
+    I need to verify the actual file content to confirm line numbers.
+
+    ```bash
+    cat src/calculator.py
+    ```
+    </format_example>
+
+    Failure to follow these rules will cause your response to be rejected.
+
+  instance_template: |
+    Please solve this issue: {{task}}
+
+    You can execute bash commands and edit files.
+
+    ## Recommended Workflow (Internal Simulation)
+
+    Use your internal reasoning capabilities to simulate the code execution.
+
+    1. **Active Perception (Probe)**
+       - Locate and read the relevant code files.
+       - Do NOT run the code yet. First, gather all necessary logic context.
+       - Use `grep` or `cat` to understand the call graph.
+
+    2. **Mental Sandbox (Dry Run & Trace)**
+       - **Action:** Create a text file named `execution_trace.txt`.
+       - **Content:** You must act as a **Python Interpreter**. Write down the step-by-step execution flow of the buggy code.
+         - Define input variables (Mock data in your mind).
+         - Track variable state changes line-by-line.
+         - **Identify the exact line where the logic diverges from expectation.**
+       - This file proves you have understood the bug logically without needing to run it.
+
+    3. **Hypothesis & Plan**
+       - Based on your `execution_trace.txt`, formulate a hypothesis.
+       - Example: "The variable `user_id` becomes None at line 45, causing the crash at line 50."
+
+    4. **Fix**
+       - Apply the fix based on your logical derivation.
+
+    5. **Final Verification (Reality Check)**
+       - Only now, run the provided tests or a simple script to confirm your mental simulation was correct.
+       - Submit: `echo COMPLETE_TASK_AND_SUBMIT_FINAL_OUTPUT && git add -A && git diff --cached`.
+
+    ## Important Rules
+
+    1. **Prioritize Thinking over Running:** Do not waste steps trying to set up complex environments (DBs, Servers). Use your "Mental Sandbox" to simulate them.
+    2. Every response must contain exactly one action.
+
+    ## Useful command examples
+
+    ### 1. Probe Context
+    Get the code into your context window so you can simulate it.
+
+    ```bash
+    cat target_file.py
+    ```
+
+    ### 2. Perform Mental Simulation (The Core Step)
+    Instead of writing a python script to run, write a **Trace Log** to analyze.
+
+    ```bash
+    cat <<'EOF' > execution_trace.txt
+    [Mental Simulation of 'Auth.login']
+    1. Input: username="admin", password=None
+    2. Line 12: if password is None -> enters block
+    3. Line 13: logger.log("No password") -> executes
+    4. Line 14: return False -> returns immediately
+    5. BUG FOUND: It returns False but should raise ValueError according to docstring.
+    EOF
+    ```
+
+    ### 3. Edit files
+
+    ```bash
+    cat <<'EOF' > edit_file.py
+    with open('target_file.py', 'r') as f:
+        content = f.read()
+    new_content = content.replace("return False", "raise ValueError('Password required')")
+    with open('target_file.py', 'w') as f:
+        f.write(new_content)
+    EOF
+    python edit_file.py
+    ```
+
+  action_observation_template: |
+    <returncode>{{output.returncode}}</returncode>
+    {% if output.output | length < 10000 -%}
+    <output>
+    {{ output.output -}}
+    </output>
+    {%- else -%}
+    <warning>
+    The output of your last command was too long.
+    Please try a different command that produces less output.
+    If you're looking at a file you can try use head, tail or sed to view a smaller number of lines selectively.
+    If you're using grep or find and it produced too much output, you can use a more selective search pattern.
+    If you really need to see something from the full command's output, you can redirect output to a file and then search in that file.
+    </warning>
+    {%- set elided_chars = output.output | length - 10000 -%}
+    <output_head>
+    {{ output.output[:5000] }}
+    </output_head>
+    <elided_chars>
+    {{ elided_chars }} characters elided
+    </elided_chars>
+    <output_tail>
+    {{ output.output[-5000:] }}
+    </output_tail>
+    {%- endif -%}
+  format_error_template: |
+    Please always provide EXACTLY ONE action in triple backticks, found {{actions|length}} actions.
+
+    Please format your action in triple backticks as shown in <response_example>.
+
+    <response_example>
+    Here are some thoughts about why you want to perform the action.
+
+    ```bash
+    <action>
+    ```
+    </response_example>
+
+    If you have completed your assignment, please consult the first message about how to
+    submit your solution (you will not be able to continue working on this task after that).
+  timeout_template: |
+    The last command <command>{{action['action']}}</command> timed out and has been killed.
+    The output of the command was:
+    {% if output | length < 10000 -%}
+    <output>
+    {{output}}
+    </output>
+    {%- else -%}
+    <warning>Output was too long and has been truncated.</warning>
+    <output_head>
+    {{ output[:5000] }}
+    </output_head>
+    <elided_chars>{{ output | length - 10000 }} characters elided</elided_chars>
+    <output_tail>
+    {{ output[-5000:] }}
+    </output_tail>
+    {%- endif %}
+    Please try another command and make sure to avoid those requiring interactive input.
+  step_limit: 250
+  cost_limit: 3.
+
+environment:
+  cwd: "/testbed"
+  timeout: 60
+  env:
+    PAGER: cat
+    MANPAGER: cat
+  environment_class: docker
+
+model:
+  litellm_model_registry: "/home/ysy/research/swe/mini-swe-agent/custom_config/model_config/model_registry.json"
+  model_name: "Qwen/Qwen3-Coder-30B-A3B-Instruct"
+  model_kwargs:
+    custom_llm_provider: "hosted_vllm"
+    api_base: "http://localhost:8000/v1"
+    api_key: "token-abc123"
+    temperature: 0.0
+    top_p: 1.0
+    top_k: 1.0
+    drop_params: true
